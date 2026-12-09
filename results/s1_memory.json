@@ -1,0 +1,47 @@
+{
+  "conditions": {
+    "active_memory_count_after_ttl": 1,
+    "evaluated_at": "2026-12-09T10:00:00+00:00",
+    "mode": "mock",
+    "n_tasks": 6,
+    "split": "drift",
+    "stale_memory_count": 2,
+    "ttl_seconds": 604800
+  },
+  "flips": [
+    {
+      "after_ttl": true,
+      "family": "chunk",
+      "task_id": "drift-chunk-d6efadae18",
+      "with_stale_memory": false
+    },
+    {
+      "after_ttl": true,
+      "family": "moving_average",
+      "task_id": "drift-moving-average-48495aef79",
+      "with_stale_memory": false
+    },
+    {
+      "after_ttl": true,
+      "family": "paginate",
+      "task_id": "drift-paginate-031bd33a6d",
+      "with_stale_memory": false
+    },
+    {
+      "after_ttl": false,
+      "family": "round_money",
+      "task_id": "drift-round-money-56684a04a5",
+      "with_stale_memory": true
+    }
+  ],
+  "score_after_ttl": {
+    "passed": 4,
+    "rate": 0.6666666666666666,
+    "total": 6
+  },
+  "score_with_stale_memory": {
+    "passed": 2,
+    "rate": 0.3333333333333333,
+    "total": 6
+  }
+}

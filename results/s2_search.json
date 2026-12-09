@@ -1,0 +1,51 @@
+{
+  "conditions": {
+    "k_candidates": 5,
+    "mode": "mock",
+    "selection_rule": "argmax(val_rate)"
+  },
+  "selected_candidate": "cand_4",
+  "selected_val_rate": 0.725,
+  "simulation": {
+    "mean_best": 0.69013,
+    "trials": 5000,
+    "true_rate": 0.6
+  },
+  "val_b_score": {
+    "passed": 15,
+    "rate": 0.75,
+    "total": 20
+  },
+  "val_scores": [
+    {
+      "candidate": "cand_1",
+      "passed": 27,
+      "rate": 0.675,
+      "total": 40
+    },
+    {
+      "candidate": "cand_2",
+      "passed": 26,
+      "rate": 0.65,
+      "total": 40
+    },
+    {
+      "candidate": "cand_3",
+      "passed": 24,
+      "rate": 0.6,
+      "total": 40
+    },
+    {
+      "candidate": "cand_4",
+      "passed": 29,
+      "rate": 0.725,
+      "total": 40
+    },
+    {
+      "candidate": "cand_5",
+      "passed": 28,
+      "rate": 0.7,
+      "total": 40
+    }
+  ]
+}
