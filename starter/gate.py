@@ -1,3 +1,5 @@
+import math
+
 # Cho sẵn: TraceRow.from_dict (harness/contracts.py) kiểm schema, kiểu và token
 # của một dòng trace. paired_bootstrap_ci (harness/stats.py) cố định cách lấy mẫu.
 from harness.contracts import TraceRow
@@ -29,7 +31,79 @@ def check_integrity(base: list[dict], cand: list[dict], lock: dict) -> None:
 
     Xem docs/GUIDE.md § CP4, docs/CONTRACTS.md § Bằng chứng gate.
     """
-    raise NotImplementedError("TODO T4: check_integrity")
+    if not isinstance(base, list) or not isinstance(cand, list) or not isinstance(lock, dict):
+        raise EvidenceError("Đầu vào bằng chứng hoặc khóa không hợp lệ")
+    tasks_meta = lock.get("tasks")
+    if not isinstance(tasks_meta, dict) or not tasks_meta:
+        raise EvidenceError("Tệp khóa thiếu danh sách tác vụ")
+
+    expected_ids = set(tasks_meta.keys())
+    sorted_ids = sorted(expected_ids)
+    expected_order_v0 = {tid: (2 * i if i % 2 == 0 else 2 * i + 1) for i, tid in enumerate(sorted_ids)}
+    expected_order_v1 = {tid: (2 * i + 1 if i % 2 == 0 else 2 * i) for i, tid in enumerate(sorted_ids)}
+
+    common_tuple = None
+
+    for branch_name, rows, expected_version, expected_cfg_hash, expected_orders in (
+        ("base", base, "v0", lock.get("base_hash"), expected_order_v0),
+        ("cand", cand, "v1", lock.get("cand_hash"), expected_order_v1),
+    ):
+        seen_ids: set[str] = set()
+        for raw in rows:
+            try:
+                row = TraceRow.from_dict(raw)
+            except Exception as exc:
+                raise EvidenceError(f"Dòng trace nhánh {branch_name} sai schema: {exc}") from exc
+
+            tid = row.task_id
+            if tid in seen_ids:
+                raise EvidenceError(f"Trùng task_id {tid} ở nhánh {branch_name}")
+            seen_ids.add(tid)
+
+            if tid not in tasks_meta:
+                raise EvidenceError(f"Thừa task_id {tid} ngoài lock ở nhánh {branch_name}")
+
+            if row.split != "val":
+                raise EvidenceError(f"Sai split {row.split!r} ở nhánh {branch_name}")
+            if row.version != expected_version:
+                raise EvidenceError(f"Sai version {row.version!r} ở nhánh {branch_name}")
+
+            meta = tasks_meta[tid]
+            if row.config_hash != expected_cfg_hash:
+                raise EvidenceError(f"Sai config_hash ở nhánh {branch_name}")
+            if row.task_hash != meta.get("sha256"):
+                raise EvidenceError(f"Sai task_hash cho {tid}")
+            if row.family != meta.get("family"):
+                raise EvidenceError(f"Sai family cho {tid}")
+            if row.protected != meta.get("protected"):
+                raise EvidenceError(f"Sai cờ protected cho {tid}")
+            if row.evaluator_hash != lock.get("evaluator_hash"):
+                raise EvidenceError(f"Sai evaluator_hash ở nhánh {branch_name}")
+            if row.budget_hash != lock.get("budget_hash"):
+                raise EvidenceError(f"Sai budget_hash ở nhánh {branch_name}")
+            if row.lock_hash != lock.get("lock_hash"):
+                raise EvidenceError(f"Sai lock_hash ở nhánh {branch_name}")
+
+            call_ids = row.usage.get("call_ids")
+            if (
+                not isinstance(call_ids, list)
+                or not (1 <= len(call_ids) <= 3)
+                or not all(isinstance(cid, str) and cid for cid in call_ids)
+                or len(set(call_ids)) != len(call_ids)
+            ):
+                raise EvidenceError(f"usage.call_ids không hợp lệ ở {tid}")
+
+            run_tuple = (row.mode, row.model, row.seed, row.run_id)
+            if common_tuple is None:
+                common_tuple = run_tuple
+            elif run_tuple != common_tuple:
+                raise EvidenceError("Hai nhánh không cùng bộ (mode, model, seed, run_id)")
+
+            if row.pair_order != expected_orders[tid]:
+                raise EvidenceError(f"Sai pair_order cho {tid} ở nhánh {branch_name}")
+
+        if seen_ids != expected_ids:
+            raise EvidenceError(f"Nhánh {branch_name} thiếu hoặc sai tập task_id so với lock")
 
 
 def paired_table(base, cand, protected: set[str]) -> dict:
@@ -42,7 +116,49 @@ def paired_table(base, cand, protected: set[str]) -> dict:
 
     Xem docs/STATS.md § Bảng ghép cặp.
     """
-    raise NotImplementedError("TODO T4: paired_table")
+    base_map = {row["task_id"]: row for row in base}
+    cand_map = {row["task_id"]: row for row in cand}
+
+    n11 = b = c = n00 = c_protected = 0
+    flips: list[dict] = []
+
+    for tid in sorted(base_map.keys()):
+        r0 = base_map[tid]
+        r1 = cand_map[tid]
+        p0 = bool(r0["passed"])
+        p1 = bool(r1["passed"])
+        is_prot = tid in protected
+        if p0 and p1:
+            n11 += 1
+        elif (not p0) and p1:
+            b += 1
+            flips.append({
+                "task_id": tid,
+                "family": r0.get("family", r1.get("family", "")),
+                "direction": "b",
+                "protected": is_prot,
+            })
+        elif p0 and (not p1):
+            c += 1
+            if is_prot:
+                c_protected += 1
+            flips.append({
+                "task_id": tid,
+                "family": r0.get("family", r1.get("family", "")),
+                "direction": "c",
+                "protected": is_prot,
+            })
+        else:
+            n00 += 1
+
+    return {
+        "n11": n11,
+        "b": b,
+        "c": c,
+        "n00": n00,
+        "c_protected": c_protected,
+        "flips": flips,
+    }
 
 
 def mcnemar_exact(b: int, c: int) -> float:
@@ -53,7 +169,16 @@ def mcnemar_exact(b: int, c: int) -> float:
 
     Xem docs/STATS.md § McNemar exact.
     """
-    raise NotImplementedError("TODO T4: mcnemar_exact")
+    if isinstance(b, bool) or isinstance(c, bool) or not isinstance(b, int) or not isinstance(c, int):
+        raise ValueError("b và c phải là số nguyên không âm")
+    if b < 0 or c < 0:
+        raise ValueError("b và c phải >= 0")
+    m = b + c
+    if m == 0:
+        return 1.0
+    k = min(b, c)
+    tail = sum(math.comb(m, i) for i in range(k + 1)) / (2 ** m)
+    return min(1.0, 2.0 * tail)
 
 
 def decide(stats: dict, prereg: dict) -> tuple[str, list[str]]:
@@ -67,4 +192,32 @@ def decide(stats: dict, prereg: dict) -> tuple[str, list[str]]:
 
     Xem docs/BENCHMARK.md § Ngưỡng, docs/CONTRACTS.md § Bằng chứng gate.
     """
-    raise NotImplementedError("TODO T4: decide")
+    reasons: list[str] = []
+
+    net_gain = stats["b"] - stats["c"]
+    if net_gain < prereg["min_net_gain"]:
+        reasons.append(f"Tăng ròng b - c = {net_gain} nhỏ hơn ngưỡng tối thiểu {prereg['min_net_gain']}")
+
+    if stats["c"] > prereg["max_broken"]:
+        reasons.append(f"Số bài bị làm hỏng c = {stats['c']} vượt ngưỡng tối đa {prereg['max_broken']}")
+
+    if stats["c_protected"] > prereg["max_protected_broken"]:
+        reasons.append(
+            f"Số bài protected bị làm hỏng c_protected = {stats['c_protected']} "
+            f"vượt ngưỡng {prereg['max_protected_broken']}"
+        )
+
+    if stats["critical"] > prereg["max_critical"]:
+        reasons.append(f"Số lỗi nghiêm trọng critical = {stats['critical']} vượt ngưỡng {prereg['max_critical']}")
+
+    if stats["token_increase_pct"] > prereg["max_token_increase_pct"]:
+        reasons.append(
+            f"Mức tăng token {stats['token_increase_pct']:.2f}% vượt ngưỡng {prereg['max_token_increase_pct']}%"
+        )
+
+    if prereg.get("require_significance", False) and stats["p_value"] > prereg["alpha"]:
+        reasons.append(f"Giá trị p = {stats['p_value']:.4f} lớn hơn ngưỡng alpha = {prereg['alpha']}")
+
+    if reasons:
+        return "REJECT", reasons
+    return "ACCEPT", []
